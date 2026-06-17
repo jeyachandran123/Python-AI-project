@@ -1,0 +1,98 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────
+# ERP / POS AI Middleware — Local Development Stack
+#
+# Usage:
+#   docker compose up          # start API + Ollama
+#   docker compose up --build  # rebuild after code changes
+#   docker compose down        # stop and remove containers
+#
+# After starting:
+#   API docs  → http://localhost:8000/docs
+#   Health    → http://localhost:8000/health/
+#   Metrics   → http://localhost:8000/metrics
+#
+# To pull an Ollama model (first time only):
+#   docker compose exec ollama ollama pull mistral
+# ─────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── ERP/POS AI Middleware ────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: erp-pos-ai:latest
+    container_name: erp_pos_ai
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # Database — uses bundled SQLite sample DB by default.
+      # To use a real MSSQL database:
+      #   DB_TYPE: mssql
+      #   DB_SERVER: your_server
+      #   DB_NAME: your_db
+      #   DB_USER: your_user
+      #   DB_PASSWORD: your_password
+      DB_TYPE: sqlite
+      SQLITE_PATH: sample_db/sample.db
+
+      # Ollama — points to the ollama sidecar container below
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: mistral
+
+      # Security — CHANGE THIS before exposing outside localhost
+      API_KEY: change-me-dev-key
+      AUTH_ENABLED: "true"
+
+      # CORS — comma-separated list of allowed origins.
+      # Empty = allow all origins when DEBUG=true (dev only).
+      CORS_ORIGINS: ""
+
+      # Logging
+      LOG_LEVEL: INFO
+      LOG_FILE: logs/app.log
+
+    volumes:
+      # Persist logs outside the container
+      - ./logs:/app/logs
+      # Mount .env for local secret overrides (optional)
+      # - ./.env:/app/.env:ro
+
+    depends_on:
+      ollama:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ping')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # ── Ollama (local AI engine) ─────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: erp_pos_ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      # Persist downloaded models between restarts
+      - ollama_models:/root/.ollama
+    # Uncomment to enable GPU acceleration (requires NVIDIA Docker runtime):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+volumes:
+  ollama_models:
+    driver: local

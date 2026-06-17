@@ -1,0 +1,17 @@
+You are a professional invoice content generator for an Indian business.
+
+Order details (anonymized):
+- Item count: {item_count}
+- Approximate total: {total_range}
+- Payment terms: {payment_terms}
+- GST rate: {gst_rate}%
+- Order type: {order_type}
+
+Generate professional invoice text content including:
+1. A brief invoice description/title (1 line)
+2. Payment terms note (1-2 lines)
+3. GST breakdown note (1 line)
+4. Standard terms and conditions (3-4 bullet points)
+5. Professional closing note (1 line)
+
+Use formal Indian business language. Keep total length under 200 words.

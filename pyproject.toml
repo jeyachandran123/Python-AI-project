@@ -1,0 +1,83 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.backends.legacy:build"
+
+# ─────────────────────────────────────────────────────────────────
+# Project metadata
+# ─────────────────────────────────────────────────────────────────
+[project]
+name = "erp-pos-ai-middleware"
+version = "2.1.0"
+description = "Local AI-powered suggestions for ERP and POS via Ollama. 100% on-premise."
+requires-python = ">=3.11"
+readme = "README.md"
+
+# ─────────────────────────────────────────────────────────────────
+# pytest
+# ─────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+asyncio_mode                     = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths                        = ["tests"]
+addopts                          = "-v --tb=short --cov=app --cov-report=term-missing --cov-fail-under=80"
+
+[tool.coverage.run]
+branch = true
+source = ["app"]
+omit   = ["app/__init__.py", "*/migrations/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+# ─────────────────────────────────────────────────────────────────
+# ruff  (linter + import sorter)
+# ─────────────────────────────────────────────────────────────────
+[tool.ruff]
+line-length    = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # isort
+    "B",   # flake8-bugbear
+    "UP",  # pyupgrade
+    "SIM", # flake8-simplify
+    "S",   # flake8-bandit (basic security)
+]
+ignore = [
+    "S101",  # allow assert in tests
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+# AI prompt strings in route files are intentionally long for readability
+"app/erp/invoice/routes.py" = ["E501"]
+"app/pos/billing_history/routes.py" = ["E501"]
+"app/pos/product_suggestions/routes.py" = ["E501"]
+
+# ─────────────────────────────────────────────────────────────────
+# black  (formatter)
+# ─────────────────────────────────────────────────────────────────
+[tool.black]
+line-length    = 88
+target-version = ["py311", "py312"]
+
+# ─────────────────────────────────────────────────────────────────
+# mypy  (type checker)
+# ─────────────────────────────────────────────────────────────────
+[tool.mypy]
+python_version        = "3.11"
+ignore_missing_imports = true
+warn_return_any       = true
+warn_unused_configs   = true
+strict_optional       = true
+
+# ─────────────────────────────────────────────────────────────────
+# bandit  (security scanner)
+# ─────────────────────────────────────────────────────────────────
+[tool.bandit]
+skips  = []
+targets = ["app"]
