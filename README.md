@@ -59,13 +59,17 @@ development only.
 ### 1. First Time Setup
 
 ```bash
-python -m venv venv
-venv\Scripts\activate          # Windows
-source venv/bin/activate       # macOS/Linux
-pip install -r requirements.txt
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+source .venv/bin/activate       # macOS/Linux
+pip install -r requirements-dev.txt
 copy .env.example .env          # Windows
 cp .env.example .env            # macOS/Linux
 ```
+
+Use `requirements.txt` instead for a runtime-only production installation.
+`requirements-dev.txt` includes the test, lint, type-check, security, and audit
+tools used by CI.
 
 The defaults in `.env.example` work out of the box — no database setup
 required (see step 3).
@@ -123,6 +127,13 @@ to disable this during local development.
 
 ### 5. Start the Server
 
+Configuration profiles are selected with `APP_ENV=development`, `testing`, or
+`production`. `APP_DEBUG` controls local debug behavior without colliding with
+generic system `DEBUG` variables. Production startup fails fast unless auth is
+enabled, the API key is at least 32 characters, CORS origins are explicit, and
+complete MSSQL credentials are supplied. Ollama and database connection
+timeouts can be tuned with the values documented in `.env.example`.
+
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
@@ -167,7 +178,8 @@ erp-pos-ai/
 ├── aspnet-integration/
 │   └── AIService.cs           ← Drop into your C# app
 ├── .env.example                ← Copy to .env
-├── requirements.txt             ← Python dependencies
+├── requirements.txt             ← Runtime dependencies
+├── requirements-dev.txt         ← Test and quality tooling
 ├── pytest.ini                   ← Test configuration
 └── alembic.ini                  ← Migration configuration
 ```
@@ -253,8 +265,8 @@ pytest -v
 
 # Lint, format, type-check
 ruff check app tests
-black app tests
-mypy app --ignore-missing-imports
+black --check app tests alembic
+mypy app
 
 # Security scan
 bandit -r app -ll
@@ -271,8 +283,12 @@ ollama run mistral "Suggest reorder for low stock items"
 # API docs
 http://localhost:8000/docs
 
-# Health check
+# Dependency health summary (always returns a report)
 curl http://localhost:8000/health/
+
+# Load-balancer style probes
+curl http://localhost:8000/health/live
+curl http://localhost:8000/health/ready
 
 # Example authenticated request
 curl http://localhost:8000/erp/inventory/low-stock?threshold=20 \

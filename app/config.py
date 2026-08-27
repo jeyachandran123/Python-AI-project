@@ -1,70 +1,133 @@
-from pydantic import SecretStr
+"""Typed application configuration loaded from environment variables."""
+
+from __future__ import annotations
+
+from typing import Literal
+from urllib.parse import urlparse
+
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    """Validated settings for development, testing, and production.
+
+    ``APP_DEBUG`` is intentionally namespaced. Generic ``DEBUG`` variables are
+    commonly set by shells and build tools and previously made this application
+    fail during import when their value was not a valid boolean.
+    """
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    environment: Literal["development", "testing", "production"] = Field(
+        default="development", validation_alias="APP_ENV"
+    )
 
     # Ollama
     ollama_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
+    ollama_connect_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    ollama_generate_timeout_seconds: float = Field(default=120.0, gt=0, le=600)
 
     # Database
-    # "sqlite" (default — uses the bundled sample DB, no setup required)
-    # or "mssql" (production — requires DB_SERVER/DB_NAME/DB_USER/DB_PASSWORD)
-    db_type: str = "sqlite"
+    db_type: Literal["sqlite", "mssql"] = "sqlite"
     sqlite_path: str = "sample_db/sample.db"
-
-    # MSSQL (only used when db_type="mssql")
     db_server: str = ""
     db_name: str = ""
     db_user: str = ""
-    # SecretStr keeps the password out of logs, tracebacks, and repr()
-    # output. Use .get_secret_value() to access the raw string. In
-    # production this value should be injected via your secret store
-    # (see app/secrets.py) rather than committed to .env.
     db_password: SecretStr = SecretStr("")
+    db_driver: str = "ODBC Driver 17 for SQL Server"
+    db_connect_timeout_seconds: int = Field(default=10, ge=1, le=120)
+    db_encrypt: bool = True
+    db_trust_server_certificate: bool = False
 
     # App
-    app_port: int = 8000
-    # "0.0.0.0" lets the ASP.NET host and Swagger UI reach this service.
-    # In production, either override APP_HOST=127.0.0.1 in .env (if a
-    # reverse proxy runs on the same machine) or restrict at the firewall.
-    # Confirmed false positive: this is a configurable default, not a
-    # hardcoded production value. Override with APP_HOST env var.
-    app_host: str = (
-        "0.0.0.0"  # nosec B104  # noqa: S104 - intentional, override via APP_HOST
-    )
-    debug: bool = True
-
-    # API versioning — endpoints are registered both under /api/v1/...
-    # (for new clients) and unprefixed (for existing local integrations).
-    api_version: str = "v1"
+    app_port: int = Field(default=8000, ge=1, le=65535)
+    app_host: str = "0.0.0.0"  # nosec B104  # noqa: S104 - configurable bind
+    debug: bool = Field(default=False, validation_alias="APP_DEBUG")
+    api_version: str = Field(default="v1", pattern=r"^v[1-9][0-9]*$")
 
     # Security
-    # API key required on all /pos and /erp endpoints (versioned and
-    # unversioned) via the "X-API-Key" header. SecretStr keeps this out
-    # of logs/repr(). Use .get_secret_value() to compare against the
-    # incoming header. Generate a strong random value for production
-    # (see app/secrets.py for where this would come from in a vault
-    # deployment).
     api_key: SecretStr = SecretStr("change-me-dev-key")
     auth_enabled: bool = True
-
-    # Comma-separated list of allowed CORS origins, e.g.
-    # "http://localhost:5000,https://erp.mycompany.local"
-    # If empty and debug=True, falls back to "*" for local development.
     cors_origins: str = ""
 
-    # Logging
-    log_level: str = "INFO"
+    # Logging / observability
+    log_level: Literal[
+        "TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"
+    ] = "INFO"
     log_file: str = "logs/app.log"
-
-    # Observability
-    # Exposes Prometheus-format metrics at GET /metrics (and
-    # /api/v1/metrics). Disable in environments without a Prometheus
-    # scraper to avoid unnecessary instrumentation overhead.
     metrics_enabled: bool = True
+
+    @model_validator(mode="after")
+    def validate_environment(self) -> Settings:
+        parsed_ollama_url = urlparse(self.ollama_url)
+        if (
+            parsed_ollama_url.scheme not in {"http", "https"}
+            or not parsed_ollama_url.netloc
+        ):
+            raise ValueError("OLLAMA_URL must be an absolute HTTP(S) URL")
+
+        for origin in self.allowed_cors_origins:
+            if origin == "*":
+                continue
+            parsed_origin = urlparse(origin)
+            if (
+                parsed_origin.scheme not in {"http", "https"}
+                or not parsed_origin.netloc
+            ):
+                raise ValueError(
+                    "CORS_ORIGINS entries must be absolute HTTP(S) origins"
+                )
+
+        if self.db_type == "mssql":
+            missing = [
+                name
+                for name, value in {
+                    "DB_SERVER": self.db_server,
+                    "DB_NAME": self.db_name,
+                    "DB_USER": self.db_user,
+                    "DB_PASSWORD": self.db_password.get_secret_value(),
+                }.items()
+                if not value
+            ]
+            if missing:
+                raise ValueError(
+                    "MSSQL configuration is incomplete; missing " + ", ".join(missing)
+                )
+
+        if self.environment == "production":
+            if self.debug:
+                raise ValueError("APP_DEBUG must be false in production")
+            if not self.auth_enabled:
+                raise ValueError("AUTH_ENABLED must be true in production")
+            api_key = self.api_key.get_secret_value()
+            if api_key == "change-me-dev-key" or len(api_key) < 32:
+                raise ValueError("API_KEY must be a strong value in production")
+            origins = self.allowed_cors_origins
+            if not origins or "*" in origins:
+                raise ValueError("CORS_ORIGINS must be explicit in production")
+            if self.db_type != "mssql":
+                raise ValueError("DB_TYPE must be mssql in production")
+
+        return self
+
+    @property
+    def allowed_cors_origins(self) -> list[str]:
+        """Return normalized CORS origins for the active environment."""
+        configured = [
+            origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
+        ]
+        if configured:
+            return configured
+        if self.environment in {"development", "testing"} and self.debug:
+            return ["*"]
+        return []
 
 
 settings = Settings()

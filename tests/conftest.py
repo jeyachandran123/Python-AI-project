@@ -41,18 +41,24 @@ def ensure_sample_db():
 @pytest.fixture
 async def client():
     transport = ASGITransport(app=app)
-    async with AsyncClient(
-        transport=transport,
-        base_url="http://test",
-        headers={"X-API-Key": settings.api_key.get_secret_value()},
-    ) as ac:
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=transport,
+            base_url="http://test",
+            headers={"X-API-Key": settings.api_key.get_secret_value()},
+        ) as ac,
+    ):
         yield ac
 
 
 @pytest.fixture
 async def no_auth_client():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(transport=transport, base_url="http://test") as ac,
+    ):
         yield ac
 
 

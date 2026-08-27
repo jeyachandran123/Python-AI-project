@@ -6,15 +6,15 @@ Endpoints:
   POST /erp/purchase-orders/suggest
 """
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
 
 from app.anonymizer import anonymize_product
-from app.database import query
+from app.database import query_async
 from app.db.queries import PURCHASE_ORDERS_LIST, PURCHASE_ORDERS_LOW_STOCK
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, DATA_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException
+from app.shared.exceptions import ApplicationException, DatabaseException
 from app.shared.responses import ai_response, success
 
 router = APIRouter(prefix="/purchase-orders", tags=["ERP — Purchase Orders"])
@@ -22,24 +22,28 @@ router = APIRouter(prefix="/purchase-orders", tags=["ERP — Purchase Orders"])
 
 # ── Request models ────────────────────────────────────────────
 class POSuggestRequest(BaseModel):
-    category: str | None = None
-    threshold: int = 20
+    category: str | None = Field(default=None, min_length=1, max_length=100)
+    threshold: int = Field(default=20, ge=0, le=1_000_000)
 
 
 # ── Endpoints ─────────────────────────────────────────────────
 @router.get("/")
 @limiter.limit(DATA_RATE_LIMIT)
-async def list_purchase_orders(request: Request, limit: int = 20):
+async def list_purchase_orders(
+    request: Request, limit: int = Query(default=20, ge=1, le=100)
+):
     """
     Fetch recent purchase orders from MSSQL.
     """
     try:
-        orders = query(PURCHASE_ORDERS_LIST, (limit,))
+        orders = await query_async(PURCHASE_ORDERS_LIST, (limit,))
 
         return success(orders, f"{len(orders)} purchase orders found")
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc
 
 
 @router.post("/suggest")
@@ -50,7 +54,7 @@ async def suggest_purchase_order(req: POSuggestRequest, request: Request):
     Based on stock levels and sales velocity.
     """
     try:
-        low_stock = query(PURCHASE_ORDERS_LOW_STOCK, (req.threshold,))
+        low_stock = await query_async(PURCHASE_ORDERS_LOW_STOCK, (req.threshold,))
 
         if not low_stock:
             return ai_response(
@@ -84,5 +88,7 @@ Numbered list. Max 2 lines per item. Under 120 words total."""
         suggestion = await ask_ollama(prompt)
         return {**ai_response(suggestion), "item_count": len(low_stock)}
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

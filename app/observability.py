@@ -16,6 +16,7 @@ the app still works.
 
 from __future__ import annotations
 
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -65,7 +66,13 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID", str(uuid.uuid4()))
+        inbound_request_id = request.headers.get("X-Request-ID", "")
+        request_id = (
+            inbound_request_id
+            if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", inbound_request_id)
+            else str(uuid.uuid4())
+        )
+        request.state.request_id = request_id
         start = time.perf_counter()
 
         response = await call_next(request)
@@ -81,10 +88,14 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         if _REQUEST_LATENCY is not None:
             _REQUEST_LATENCY.labels(request.method, path).observe(duration_seconds)
 
-        logger.info(
-            f"{request.method} {path} -> {response.status_code} "
-            f"({duration_ms:.1f}ms) request_id={request_id}"
-        )
+        logger.bind(
+            event="http_request",
+            request_id=request_id,
+            method=request.method,
+            path=path,
+            status=response.status_code,
+            duration_ms=round(duration_ms, 1),
+        ).info("HTTP request completed")
         return response
 
 

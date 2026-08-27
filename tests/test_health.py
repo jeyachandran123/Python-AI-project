@@ -11,6 +11,13 @@ async def test_ping(no_auth_client):
 
 
 @pytest.mark.asyncio
+async def test_liveness_does_not_depend_on_database_or_ollama(no_auth_client):
+    response = await no_auth_client.get("/health/live")
+    assert response.status_code == 200
+    assert response.json() == {"status": "alive"}
+
+
+@pytest.mark.asyncio
 async def test_health_check_reports_database_status(no_auth_client):
     response = await no_auth_client.get("/health/")
     assert response.status_code == 200

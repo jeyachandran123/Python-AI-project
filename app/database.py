@@ -28,11 +28,18 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+from fastapi.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.logging_config import logger
+from app.shared.exceptions import DatabaseException
+
+if TYPE_CHECKING:
+    import pyodbc
 
 
 # ── SQLite helpers ──────────────────────────────────────────────
@@ -158,66 +165,72 @@ def _translate_sql_for_sqlite(sql: str, params: tuple) -> tuple[str, tuple]:
 
 def _sqlite_query(sql: str, params: tuple) -> list[dict[str, Any]]:
     sql, params = _translate_sql_for_sqlite(sql, params)
-    conn = sqlite3.connect(_sqlite_path())
-    try:
+    with closing(
+        sqlite3.connect(
+            _sqlite_path(), timeout=float(settings.db_connect_timeout_seconds)
+        )
+    ) as conn:
         conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute(sql, params)
-        rows = cursor.fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
+        with closing(conn.cursor()) as cursor:
+            cursor.execute(sql, params)
+            rows = cursor.fetchall()
+            return [dict(row) for row in rows]
 
 
 def _sqlite_execute(sql: str, params: tuple) -> int:
     sql, params = _translate_sql_for_sqlite(sql, params)
-    conn = sqlite3.connect(_sqlite_path())
-    try:
-        cursor = conn.cursor()
-        cursor.execute(sql, params)
-        conn.commit()
-        return cursor.rowcount
-    finally:
-        conn.close()
+    with (
+        closing(
+            sqlite3.connect(
+                _sqlite_path(), timeout=float(settings.db_connect_timeout_seconds)
+            )
+        ) as conn,
+        closing(conn.cursor()) as cursor,
+    ):
+        try:
+            cursor.execute(sql, params)
+            conn.commit()
+            return cursor.rowcount
+        except Exception:
+            conn.rollback()
+            raise
 
 
 # ── MSSQL helpers ────────────────────────────────────────────────
-def get_connection():
+def get_connection() -> pyodbc.Connection:
     """Open a connection to the configured MSSQL database."""
     import pyodbc
 
     conn_str = (
-        f"DRIVER={{ODBC Driver 17 for SQL Server}};"
+        f"DRIVER={{{settings.db_driver}}};"
         f"SERVER={settings.db_server};"
         f"DATABASE={settings.db_name};"
         f"UID={settings.db_user};"
         f"PWD={settings.db_password.get_secret_value()};"
-        f"TrustServerCertificate=yes;"
+        f"Encrypt={'yes' if settings.db_encrypt else 'no'};"
+        "TrustServerCertificate="
+        f"{'yes' if settings.db_trust_server_certificate else 'no'};"
     )
-    return pyodbc.connect(conn_str)
+    return pyodbc.connect(conn_str, timeout=settings.db_connect_timeout_seconds)
 
 
 def _mssql_query(sql: str, params: tuple) -> list[dict[str, Any]]:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
+    with closing(get_connection()) as conn, closing(conn.cursor()) as cursor:
         cursor.execute(sql, params)
         columns = [col[0] for col in cursor.description]
         rows = cursor.fetchall()
         return [dict(zip(columns, row, strict=False)) for row in rows]
-    finally:
-        conn.close()
 
 
 def _mssql_execute(sql: str, params: tuple) -> int:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(sql, params)
-        conn.commit()
-        return int(cursor.rowcount)
-    finally:
-        conn.close()
+    with closing(get_connection()) as conn, closing(conn.cursor()) as cursor:
+        try:
+            cursor.execute(sql, params)
+            conn.commit()
+            return int(cursor.rowcount)
+        except Exception:
+            conn.rollback()
+            raise
 
 
 # ── Public API (backend-agnostic) ──────────────────────────────
@@ -259,8 +272,10 @@ def query(sql: str, params: tuple = ()) -> list[dict[str, Any]]:
             return _sqlite_query(sql, params)
         return _mssql_query(sql, params)
     except Exception as exc:
-        logger.error(f"Database query failed: {exc}")
-        raise
+        logger.bind(event="database_query_failed", db_type=settings.db_type).exception(
+            "Database query failed"
+        )
+        raise DatabaseException() from exc
 
 
 def execute(sql: str, params: tuple = ()) -> int:
@@ -270,21 +285,44 @@ def execute(sql: str, params: tuple = ()) -> int:
             return _sqlite_execute(sql, params)
         return _mssql_execute(sql, params)
     except Exception as exc:
-        logger.error(f"Database execute failed: {exc}")
-        raise
+        logger.bind(
+            event="database_execute_failed", db_type=settings.db_type
+        ).exception("Database execute failed")
+        raise DatabaseException() from exc
+
+
+async def query_async(sql: str, params: tuple = ()) -> list[dict[str, Any]]:
+    """Run a synchronous database query without blocking FastAPI's event loop."""
+    return await run_in_threadpool(query, sql, params)
+
+
+async def execute_async(sql: str, params: tuple = ()) -> int:
+    """Run a synchronous database write without blocking FastAPI's event loop."""
+    return await run_in_threadpool(execute, sql, params)
 
 
 def test_connection() -> bool:
     """Check the configured database backend is reachable."""
     try:
         if settings.db_type == "sqlite":
-            conn = sqlite3.connect(_sqlite_path())
-            conn.execute("SELECT 1")
-            conn.close()
+            with closing(
+                sqlite3.connect(
+                    _sqlite_path(),
+                    timeout=float(settings.db_connect_timeout_seconds),
+                )
+            ) as conn:
+                conn.execute("SELECT 1")
             return True
-        conn = get_connection()
-        conn.close()
+        with closing(get_connection()):
+            pass
         return True
-    except Exception as exc:
-        logger.warning(f"Database connection check failed: {exc}")
+    except Exception:
+        logger.bind(
+            event="database_healthcheck_failed", db_type=settings.db_type
+        ).warning("Database connection check failed")
         return False
+
+
+async def test_connection_async() -> bool:
+    """Check database readiness without blocking FastAPI's event loop."""
+    return await run_in_threadpool(test_connection)

@@ -6,11 +6,11 @@ Endpoints:
   GET  /erp/inventory/low-stock
 """
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
 
 from app.anonymizer import anonymize_product
-from app.database import query
+from app.database import query_async
 from app.db.queries import (
     INVENTORY_LOW_STOCK,
     INVENTORY_REORDER_BASE,
@@ -18,15 +18,15 @@ from app.db.queries import (
 )
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, DATA_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException
+from app.shared.exceptions import ApplicationException, DatabaseException
 from app.shared.responses import ai_response, success
 
 router = APIRouter(prefix="/inventory", tags=["ERP — Inventory"])
 
 
 class ReorderRequest(BaseModel):
-    threshold: int = 20
-    category: str | None = None
+    threshold: int = Field(default=20, ge=0, le=1_000_000)
+    category: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 @router.post("/suggest-reorder")
@@ -42,7 +42,7 @@ async def suggest_reorder(req: ReorderRequest, request: Request):
             params.append(req.category)
 
         sql += INVENTORY_REORDER_SUFFIX
-        low_stock = query(sql, tuple(params))
+        low_stock = await query_async(sql, tuple(params))
 
         if not low_stock:
             return ai_response("All stock levels are healthy. No reorders needed.")
@@ -74,16 +74,22 @@ Numbered list. Max 2 lines per item."""
         suggestion = await ask_ollama(prompt)
         return {**ai_response(suggestion), "item_count": len(low_stock)}
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc
 
 
 @router.get("/low-stock")
 @limiter.limit(DATA_RATE_LIMIT)
-async def get_low_stock(request: Request, threshold: int = 20):
+async def get_low_stock(
+    request: Request, threshold: int = Query(default=20, ge=0, le=1_000_000)
+):
     """Fetch list of low stock items (no AI — just data)."""
     try:
-        items = query(INVENTORY_LOW_STOCK, (threshold,))
+        items = await query_async(INVENTORY_LOW_STOCK, (threshold,))
         return success(items, f"{len(items)} low stock items found")
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

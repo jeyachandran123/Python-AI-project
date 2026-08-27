@@ -40,6 +40,8 @@ services:
       #   DB_PASSWORD: your_password
       DB_TYPE: sqlite
       SQLITE_PATH: sample_db/sample.db
+      APP_ENV: development
+      APP_DEBUG: "false"
 
       # Ollama — points to the ollama sidecar container below
       OLLAMA_URL: http://ollama:11434
@@ -50,7 +52,7 @@ services:
       AUTH_ENABLED: "true"
 
       # CORS — comma-separated list of allowed origins.
-      # Empty = allow all origins when DEBUG=true (dev only).
+      # Empty = no browser origins when APP_DEBUG=false.
       CORS_ORIGINS: ""
 
       # Logging
@@ -68,7 +70,7 @@ services:
         condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c",
-             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ping')"]
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')"]
       interval: 30s
       timeout: 10s
       retries: 3

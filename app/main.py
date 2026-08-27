@@ -15,46 +15,51 @@ API versioning:
   URL prefix.
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from slowapi import _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.config import settings
 from app.erp.router import erp_router
 from app.health.routes import router as health_router
 from app.observability import RequestContextMiddleware, setup_metrics
+from app.ollama_client import close_ollama_client
 from app.pos.router import pos_router
 from app.rate_limit import limiter
+from app.shared.error_handlers import register_exception_handlers
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await close_ollama_client()
+
 
 app = FastAPI(
     title="ERP / POS AI Middleware",
-    description="Local AI-powered suggestions for ERP and POS. Runs 100% on-premise via Ollama.",  # noqa: E501  # noqa: E501
+    description="Local AI-powered suggestions for ERP and POS. Runs 100% on-premise via Ollama.",  # noqa: E501
     version="2.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
+    lifespan=lifespan,
 )
 
 # Attach rate-limiter state so slowapi can find it
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)  # type: ignore[arg-type]
+register_exception_handlers(app)
 
 # Allow ASP.NET apps to call this API.
 # Set CORS_ORIGINS in .env as a comma-separated list (e.g. http://localhost:5000,https://erp.mycompany.local)
-# Falls back to "*" only when DEBUG=True for local development.
-_cors_origins_env = settings.cors_origins
-if _cors_origins_env:
-    allow_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()]
-elif settings.debug:
-    allow_origins = ["*"]
-else:
-    allow_origins = []
+# Falls back to "*" only when APP_DEBUG=True for local development.
+allow_origins = settings.allowed_cors_origins
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allow_origins,
-    allow_credentials=True,
+    allow_credentials="*" not in allow_origins,
     allow_methods=["*"],
     allow_headers=["*"],
 )

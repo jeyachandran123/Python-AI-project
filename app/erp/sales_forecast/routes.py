@@ -6,14 +6,16 @@ Endpoints:
   GET  /erp/sales-forecast/trends
 """
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from typing import Literal
 
-from app.database import query
+from fastapi import APIRouter, Query, Request
+from pydantic import BaseModel, Field
+
+from app.database import query_async
 from app.db.queries import SALES_FORECAST_TRENDS_6M, SALES_TRENDS_BY_MONTHS
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, DATA_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException
+from app.shared.exceptions import ApplicationException, DatabaseException
 from app.shared.responses import ai_response, success
 
 router = APIRouter(prefix="/sales-forecast", tags=["ERP — Sales Forecast"])
@@ -21,8 +23,8 @@ router = APIRouter(prefix="/sales-forecast", tags=["ERP — Sales Forecast"])
 
 # ── Request models ────────────────────────────────────────────
 class ForecastRequest(BaseModel):
-    period: str = "next_month"  # next_month / next_quarter
-    category: str | None = None
+    period: Literal["next_month", "next_quarter"] = "next_month"
+    category: str | None = Field(default=None, min_length=1, max_length=100)
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -33,7 +35,7 @@ async def predict_sales(req: ForecastRequest, request: Request):
     AI forecast for the next period based on historical sales trends.
     """
     try:
-        trends = query(SALES_FORECAST_TRENDS_6M)
+        trends = await query_async(SALES_FORECAST_TRENDS_6M)
 
         if req.category:
             trends = [t for t in trends if t["Category"] == req.category]
@@ -55,20 +57,26 @@ Concise, under 120 words."""
         forecast = await ask_ollama(prompt)
         return ai_response(forecast)
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc
 
 
 @router.get("/trends")
 @limiter.limit(DATA_RATE_LIMIT)
-async def get_sales_trends(request: Request, months: int = 6):
+async def get_sales_trends(
+    request: Request, months: int = Query(default=6, ge=1, le=120)
+):
     """
     Fetch raw sales trend data from MSSQL (no AI — just data).
     """
     try:
-        data = query(SALES_TRENDS_BY_MONTHS, (months,))
+        data = await query_async(SALES_TRENDS_BY_MONTHS, (months,))
 
         return success(data, f"Sales trends for last {months} months")
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

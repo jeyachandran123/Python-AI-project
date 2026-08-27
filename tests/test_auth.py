@@ -8,6 +8,7 @@ async def test_protected_endpoint_without_key_returns_401(no_auth_client):
     response = await no_auth_client.get("/erp/inventory/low-stock")
     assert response.status_code == 401
     assert "X-API-Key" in response.json()["detail"]
+    assert response.json()["error"]["code"] == "AUTHENTICATION_FAILED"
 
 
 @pytest.mark.asyncio

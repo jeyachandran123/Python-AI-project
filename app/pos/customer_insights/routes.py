@@ -7,14 +7,14 @@ Endpoints:
 """
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.anonymizer import anonymize_customer
-from app.database import query
+from app.database import query_async
 from app.db.queries import CUSTOMER_PROFILE, CUSTOMER_SEGMENT_ANALYSIS
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException
+from app.shared.exceptions import ApplicationException, DatabaseException
 from app.shared.responses import ai_response
 
 router = APIRouter(prefix="/customer-insights", tags=["POS — Customer Insights"])
@@ -22,11 +22,11 @@ router = APIRouter(prefix="/customer-insights", tags=["POS — Customer Insights
 
 # ── Request models ────────────────────────────────────────────
 class ProfileRequest(BaseModel):
-    customer_id: int
+    customer_id: int = Field(gt=0)
 
 
 class SegmentRequest(BaseModel):
-    segment: str  # e.g. "retail", "wholesale", "corporate"
+    segment: str = Field(min_length=1, max_length=50)
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -38,7 +38,7 @@ async def customer_profile(req: ProfileRequest, request: Request):
     Based on purchase behaviour, frequency, and category preferences.
     """
     try:
-        data = query(CUSTOMER_PROFILE, (req.customer_id,))
+        data = await query_async(CUSTOMER_PROFILE, (req.customer_id,))
 
         if not data:
             return ai_response("No data available for this customer.")
@@ -69,8 +69,10 @@ Keep it under 60 words."""
         suggestion = await ask_ollama(prompt)
         return ai_response(suggestion)
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc
 
 
 @router.post("/segment-analysis")
@@ -81,7 +83,7 @@ async def segment_analysis(req: SegmentRequest, request: Request):
     Useful for targeted promotions and stock planning.
     """
     try:
-        data = query(CUSTOMER_SEGMENT_ANALYSIS, (req.segment,))
+        data = await query_async(CUSTOMER_SEGMENT_ANALYSIS, (req.segment,))
 
         prompt = f"""Analyse buying patterns for the '{req.segment}' customer segment.
 
@@ -98,5 +100,7 @@ Under 80 words. Business language only."""
         suggestion = await ask_ollama(prompt)
         return ai_response(suggestion)
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

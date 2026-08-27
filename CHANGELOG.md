@@ -9,7 +9,22 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-_Add new changes here while working toward the next release._
+### Added
+- Validated development/testing/production configuration profiles with secure
+  production startup checks and namespaced `APP_DEBUG` handling.
+- Structured global API errors with request IDs, dedicated liveness/readiness
+  probes, database async wrappers, and regression tests for failure paths.
+- Lifecycle-managed Ollama HTTP connection pooling with bounded timeouts.
+- `requirements-dev.txt` separating CI tooling from runtime dependencies.
+
+### Changed
+- Database connections/cursors now close deterministically, writes roll back on
+  failure, MSSQL encryption/timeouts are configurable, and internal DB details
+  are no longer returned to API clients.
+- Product-suggestion orchestration moved from its router into a focused service.
+- Request schemas now constrain IDs, ranges, collection sizes, and text lengths.
+- Removed unused future-phase dependencies (Redis, JWT, RAG/vector, background
+  jobs, document processing) from the runtime installation.
 
 ---
 

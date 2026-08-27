@@ -6,11 +6,11 @@ Endpoint: POST /erp/chatbot/chat
 """
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, limiter
-from app.shared.exceptions import OllamaUnavailableException
+from app.shared.exceptions import AIServiceException, OllamaUnavailableException
 
 router = APIRouter(prefix="/chatbot", tags=["ERP - Chatbot"])
 
@@ -26,9 +26,9 @@ ERP_SYSTEM_PROMPT = (
 
 # Request model
 class ChatRequest(BaseModel):
-    prompt: str
-    conversation_id: str | None = None
-    context: str | None = None
+    prompt: str = Field(min_length=1, max_length=4_000)
+    conversation_id: str | None = Field(default=None, max_length=128)
+    context: str | None = Field(default=None, max_length=8_000)
 
 
 # Response model
@@ -53,5 +53,7 @@ async def chat(req: ChatRequest, request: Request):
             reply=reply, conversation_id=req.conversation_id, source="local-ai"
         )
 
-    except Exception:
+    except AIServiceException:
+        raise
+    except (TypeError, ValueError):
         raise OllamaUnavailableException() from None

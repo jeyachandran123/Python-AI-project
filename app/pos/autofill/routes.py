@@ -5,13 +5,13 @@ Endpoint: POST /pos/autofill/fill
 """
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.database import query
+from app.database import query_async
 from app.db.queries import AUTOFILL_PATTERNS
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException
+from app.shared.exceptions import ApplicationException, DatabaseException
 from app.shared.responses import ai_response
 
 router = APIRouter(prefix="/autofill", tags=["POS — Autofill"])
@@ -19,8 +19,8 @@ router = APIRouter(prefix="/autofill", tags=["POS — Autofill"])
 
 # ── Request model ─────────────────────────────────────────────
 class AutoFillRequest(BaseModel):
-    form_type: str  # e.g. "customer", "order", "product"
-    partial_data: dict  # fields already filled by user
+    form_type: str = Field(min_length=1, max_length=50)
+    partial_data: dict[str, str | int | float | bool | None] = Field(max_length=100)
 
 
 # ── Endpoints ─────────────────────────────────────────────────
@@ -32,7 +32,7 @@ async def autofill_form(req: AutoFillRequest, request: Request):
     Returns JSON of suggested field values.
     """
     try:
-        patterns = query(AUTOFILL_PATTERNS, (req.form_type,))
+        patterns = await query_async(AUTOFILL_PATTERNS, (req.form_type,))
 
         prompt = f"""You are a form assistant for a POS billing system.
 
@@ -47,5 +47,7 @@ Do not include already filled fields. No explanation."""
         suggestion = await ask_ollama(prompt)
         return ai_response(suggestion)
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

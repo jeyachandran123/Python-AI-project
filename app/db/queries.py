@@ -243,5 +243,5 @@ PRODUCT_SUGGESTIONS_HISTORY = """
 #   placeholders = ",".join("?" * len(ids))
 #   PRODUCT_CART_CATEGORIES.format(placeholders=placeholders)
 PRODUCT_CART_CATEGORIES = (
-    "SELECT Category, PriceRange FROM Products WHERE ID IN ({placeholders})"
+    "SELECT Category, PriceRange FROM Products WHERE ID IN {placeholders}"
 )

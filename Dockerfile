@@ -47,6 +47,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Non-root user for security
 RUN useradd --create-home --shell /bin/bash appuser
 WORKDIR /app
+RUN mkdir -p /app/logs && chown appuser:appuser /app/logs
 USER appuser
 
 # Copy application source
@@ -72,6 +73,6 @@ EXPOSE 8000
 # Healthcheck — Docker will restart the container if /health/ping
 # stops returning 200 (e.g. the process crashes or hangs).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ping')" || exit 1
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')" || exit 1
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

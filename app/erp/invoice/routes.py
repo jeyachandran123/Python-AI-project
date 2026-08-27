@@ -7,26 +7,30 @@ Endpoints:
 """
 
 from fastapi import APIRouter, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.anonymizer import anonymize_invoice
-from app.database import query
+from app.database import query_async
 from app.db.queries import INVOICE_ORDER_DETAIL
 from app.ollama_client import ask_ollama
 from app.rate_limit import AI_RATE_LIMIT, limiter
-from app.shared.exceptions import DatabaseException, RecordNotFoundException
+from app.shared.exceptions import (
+    ApplicationException,
+    DatabaseException,
+    RecordNotFoundException,
+)
 from app.shared.responses import ai_response
 
 router = APIRouter(prefix="/invoice", tags=["ERP — Invoice"])
 
 
 class GenerateRequest(BaseModel):
-    order_id: int
+    order_id: int = Field(gt=0)
 
 
 class TermsRequest(BaseModel):
-    customer_segment: str
-    order_value: float
+    customer_segment: str = Field(min_length=1, max_length=100)
+    order_value: float = Field(ge=0, le=1_000_000_000)
 
 
 @router.post("/generate")
@@ -34,7 +38,7 @@ class TermsRequest(BaseModel):
 async def generate_invoice(req: GenerateRequest, request: Request):
     """Auto-generate professional invoice content for an order."""
     try:
-        order = query(INVOICE_ORDER_DETAIL, (req.order_id,))
+        order = await query_async(INVOICE_ORDER_DETAIL, (req.order_id,))
 
         if not order:
             raise RecordNotFoundException("Order", req.order_id)
@@ -70,10 +74,10 @@ Formal Indian business language. Under 200 words."""
         content = await ask_ollama(prompt)
         return {**ai_response(content), "order_id": req.order_id}
 
-    except RecordNotFoundException:
+    except ApplicationException:
         raise
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc
 
 
 @router.post("/suggest-terms")
@@ -96,5 +100,7 @@ Under 50 words."""
         suggestion = await ask_ollama(prompt)
         return ai_response(suggestion)
 
-    except Exception as e:
-        raise DatabaseException(str(e)) from e
+    except ApplicationException:
+        raise
+    except (KeyError, TypeError, ValueError) as exc:
+        raise DatabaseException() from exc

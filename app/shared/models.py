@@ -3,7 +3,7 @@ Shared Pydantic models used across POS and ERP features.
 Each feature can also define its own models inside its own folder.
 """
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # ── Common base response ──────────────────────────────────────
@@ -19,5 +19,5 @@ class DateRangeRequest(BaseModel):
 
 
 class PaginationRequest(BaseModel):
-    page: int = 1
-    page_size: int = 20
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=100)

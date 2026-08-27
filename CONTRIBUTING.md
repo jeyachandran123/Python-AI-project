@@ -13,7 +13,7 @@ cd Python-AI-project
 python -m venv venv
 source venv/bin/activate          # macOS/Linux
 venv\Scripts\activate             # Windows
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 python sample_db/seed.py          # seed sample SQLite database
 ```
 
@@ -108,10 +108,10 @@ pytest
 ruff check app tests
 
 # Formatting
-black app tests alembic
+black --check app tests alembic
 
 # Type checking
-mypy app --ignore-missing-imports
+mypy app
 
 # Security scan
 bandit -r app -ll

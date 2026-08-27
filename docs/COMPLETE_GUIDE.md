@@ -1,5 +1,9 @@
 # ERP & POS AI Integration — Complete Project Guide
 
+> **Historical guide:** This document includes prototype examples and is not
+> the authoritative setup or API reference. Use `README.md`, `.env.example`,
+> and the live `/docs` OpenAPI page for the current v2.1 application.
+
 ## Project Overview
 - **Goal:** Add AI-powered suggestions to existing C# ASP.NET ERP & POS apps
 - **AI Engine:** Ollama (runs locally on Windows server — free, private)

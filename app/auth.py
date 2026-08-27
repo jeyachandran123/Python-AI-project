@@ -20,11 +20,12 @@ Usage in a router:
 
 import secrets as secrets_module
 
-from fastapi import HTTPException, Security, status
+from fastapi import Security
 from fastapi.security import APIKeyHeader
 
 from app.config import settings
 from app.logging_config import logger
+from app.shared.exceptions import AuthenticationException
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -43,7 +44,6 @@ async def require_api_key(x_api_key: str | None = Security(_api_key_header)) -> 
     expected = settings.api_key.get_secret_value()
     if not x_api_key or not secrets_module.compare_digest(x_api_key, expected):
         logger.warning("Rejected request with missing/invalid API key")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Missing or invalid API key. Send it via the 'X-API-Key' header.",
+        raise AuthenticationException(
+            "Missing or invalid API key. Send it via the 'X-API-Key' header."
         )

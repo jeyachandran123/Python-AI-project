@@ -11,8 +11,10 @@ import sys
 from logging.config import fileConfig
 from pathlib import Path
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.engine import URL
+
+from alembic import context
 
 # Make the app package importable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -27,11 +29,22 @@ if config.config_file_name is not None:
 
 def get_url() -> str:
     if settings.db_type == "mssql":
-        return (
-            f"mssql+pyodbc://{settings.db_user}:{settings.db_password}"
-            f"@{settings.db_server}/{settings.db_name}"
-            f"?driver=ODBC+Driver+17+for+SQL+Server&TrustServerCertificate=yes"
+        url = URL.create(
+            "mssql+pyodbc",
+            username=settings.db_user,
+            password=settings.db_password.get_secret_value(),
+            host=settings.db_server,
+            database=settings.db_name,
+            query={
+                "driver": settings.db_driver,
+                "Encrypt": "yes" if settings.db_encrypt else "no",
+                "TrustServerCertificate": (
+                    "yes" if settings.db_trust_server_certificate else "no"
+                ),
+            },
         )
+        # Alembic's ConfigParser treats percent signs as interpolation tokens.
+        return url.render_as_string(hide_password=False).replace("%", "%%")
     # sqlite
     sqlite_path = settings.sqlite_path
     if not Path(sqlite_path).is_absolute():

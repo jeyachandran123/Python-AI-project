@@ -34,14 +34,19 @@ logger.add(
 )
 
 # File logging (rotates at 10 MB, keeps 5 backups)
-log_path = Path(settings.log_file)
-log_path.parent.mkdir(parents=True, exist_ok=True)
-logger.add(
-    str(log_path),
-    level=settings.log_level,
-    rotation="10 MB",
-    retention=5,
-    enqueue=True,
-)
+if settings.log_file:
+    try:
+        log_path = Path(settings.log_file)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        logger.add(
+            str(log_path),
+            level=settings.log_level,
+            rotation="10 MB",
+            retention=5,
+            enqueue=True,
+            serialize=True,
+        )
+    except OSError:
+        logger.warning("File logging is unavailable; continuing with console logging")
 
 __all__ = ["logger"]
